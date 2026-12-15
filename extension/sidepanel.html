@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Surfing 同声传译控制台</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <span class="logo">🎙️</span>
+        <div>
+          <h1>Surfing 同声传译</h1>
+          <div class="status-row">
+            <span class="status-dot" id="serverDot"></span>
+            <span id="serverStatusText">正在连接本地引擎...</span>
+          </div>
+        </div>
+      </div>
+      <button id="toggleSessionBtn" class="primary-btn">开始同传</button>
+    </header>
+
+    <div class="banner hidden" id="asrBanner">
+      <div class="banner-text" id="asrBannerText">正在加载本地 Whisper 模型...</div>
+      <div class="progress-bar"><div class="progress-fill" id="asrProgressFill"></div></div>
+    </div>
+
+    <div class="toast hidden" id="toast"></div>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="mixer">双轨混音</button>
+      <button class="tab" data-tab="voices">音色模仿</button>
+      <button class="tab" data-tab="transcript">双语字幕</button>
+      <button class="tab" data-tab="settings">引擎与热词</button>
+    </nav>
+
+    <!-- TAB 1: LIVE MIXER -->
+    <main class="panel active" id="tab-mixer">
+      <section class="card">
+        <div class="card-title">
+          <span>双轨独立控音</span>
+          <span class="badge" id="activeTabBadge">未捕获网页</span>
+        </div>
+
+        <div class="track">
+          <div class="track-head">
+            <label>原声道（网页视频）</label>
+            <div class="track-actions">
+              <button class="chip-btn" id="muteOrigQuickBtn" title="原声 0% 静音仍可正常识别翻译">0% 静音</button>
+              <span class="pct" id="origVolLabel">20%</span>
+            </div>
+          </div>
+          <input type="range" id="origVolSlider" min="0" max="100" step="1" value="20" />
+          <div class="meter"><div class="meter-fill orig" id="origMeter"></div></div>
+          <p class="hint">独立于识别输入：即使拖到 0% 彻底静音，系统依然接收 100% 无损原声做识别。</p>
+        </div>
+
+        <div class="track">
+          <div class="track-head">
+            <label>输出声道（同传译声）</label>
+            <span class="pct accent" id="dubVolLabel">100%</span>
+          </div>
+          <input type="range" id="dubVolSlider" min="0" max="200" step="5" value="100" />
+          <div class="meter"><div class="meter-fill dub" id="dubMeter"></div></div>
+        </div>
+
+        <div class="grid-2 compact-row">
+          <label class="switch-row">
+            <input type="checkbox" id="autoDuckingToggle" checked />
+            <span>译声播报时自动压低原声</span>
+          </label>
+          <label class="switch-row">
+            <input type="checkbox" id="catchupSpeedToggle" checked />
+            <span>防堆积自动微调追赶语速</span>
+          </label>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label>自动避让原声降至</label>
+            <select id="duckLevelSelect">
+              <option value="0">0%（播报时完全静音）</option>
+              <option value="0.08">8%（极低背景音）</option>
+              <option value="0.1" selected>10%（推荐）</option>
+              <option value="0.15">15%</option>
+              <option value="0.2">20%</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>分句播放延迟</label>
+            <select id="playbackDelaySelect">
+              <option value="instant">极速（适合快语速/直播）</option>
+              <option value="1s" selected>1s 均衡（推荐）</option>
+              <option value="2s">2s 完整长句（更连贯）</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          <span>语种与同传引擎</span>
+          <span class="badge subtle" id="latencyBadge">-- ms</span>
+        </div>
+
+        <div class="mode-switch" id="engineModeSwitch">
+          <button type="button" class="mode-btn" data-mode="gemini-live" id="modeGeminiBtn">⚡ Gemini 4 Live 原生</button>
+          <button type="button" class="mode-btn active" data-mode="pipeline" id="modePipelineBtn">🆓 免费三段式引擎</button>
+        </div>
+
+        <div class="gemini-notice hidden" id="geminiKeyNotice">
+          <span>需填写 Google AI Studio API Key（Google AI Pro 每月送 $10 赠金）</span>
+          <button type="button" class="chip-btn active" id="gotoGeminiSettingsBtn">去填写</button>
+        </div>
+
+        <div class="grid-2">
+          <div class="field" id="sourceLangField">
+            <label>视频原语言</label>
+            <select id="sourceLangSelect"></select>
+          </div>
+          <div class="field">
+            <label>输出声道语言</label>
+            <select id="targetLangSelect"></select>
+          </div>
+        </div>
+
+        <!-- Gemini Live voice replication controls -->
+        <div id="geminiQuickControls" class="hidden" style="display:flex;flex-direction:column;gap:8px">
+          <div class="field">
+            <label>Gemini 音色模式</label>
+            <select id="geminiVoiceModeSelect">
+              <option value="replicate">🎙️ 原生实时复刻视频讲师音色（推荐）</option>
+              <option value="preset">🔊 使用 Gemini 预设音色</option>
+            </select>
+          </div>
+          <div class="field hidden" id="geminiPresetVoiceRow">
+            <label>选择 Gemini 预设音色</label>
+            <select id="geminiPresetVoiceSelect">
+              <option value="Puck">Puck（自然清亮）</option>
+              <option value="Kore">Kore（沉稳知性）</option>
+              <option value="Aoede">Aoede（柔和女声）</option>
+              <option value="Charon">Charon（磁性男声）</option>
+              <option value="Fenrir">Fenrir（活力男声）</option>
+              <option value="Zephyr">Zephyr（轻快自然）</option>
+              <option value="Leda">Leda（优雅清晰）</option>
+              <option value="Orus">Orus（播音男声）</option>
+            </select>
+          </div>
+          <p class="hint" id="geminiLiveStatusHint">原生 Audio→Audio 端到端同传：暂停视频 3.5 秒后自动停止发包，零浪费额度。</p>
+        </div>
+
+        <!-- Free modular pipeline controls -->
+        <div id="pipelineQuickControls" style="display:flex;flex-direction:column;gap:8px">
+          <div class="field">
+            <label>当前输出音色引擎</label>
+            <select id="ttsProviderQuickSelect">
+              <option value="edge-tts">Edge-TTS（免费 · 微软多语种高自然度音色）</option>
+              <option value="siliconflow-cosyvoice">硅基流动 CosyVoice2（零样本音色模仿）</option>
+              <option value="custom-clone">开源本地克隆服务（GPT-SoVITS / CosyVoice / Fish Speech）</option>
+              <option value="elevenlabs">ElevenLabs（多语种音色克隆）</option>
+              <option value="openai-tts">OpenAI 兼容 TTS 接口</option>
+              <option value="mac-say">macOS 本地离线语音（无网兜底）</option>
+            </select>
+          </div>
+
+          <div class="field" id="edgeVoiceRow">
+            <label>选择输出音色</label>
+            <div class="inline-row">
+              <select id="edgeVoiceSelect"></select>
+              <button class="sec-btn" id="previewVoiceBtn">试听</button>
+            </div>
+          </div>
+
+          <div class="field hidden" id="clonedVoiceQuickRow">
+            <label>当前模仿的目标人声</label>
+            <div class="inline-row">
+              <select id="clonedVoiceQuickSelect"></select>
+              <button class="sec-btn" id="previewClonedBtn">试听</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="track-head">
+              <label>译声播报语速</label>
+              <span class="pct" id="rateLabel">+10%</span>
+            </div>
+            <input type="range" id="rateSlider" min="-20" max="45" step="5" value="10" />
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- TAB 2: VOICE CLONING -->
+    <main class="panel" id="tab-voices">
+      <section class="card">
+        <div class="card-title">
+          <span>一键采集当前视频说话人音色</span>
+          <span class="badge">零样本克隆</span>
+        </div>
+        <p class="hint">正在播放视频时点击下方按钮，将直接截取 8 秒无损原声并自动存入参考音色库，配合 CosyVoice / GPT-SoVITS / Fish Speech / ElevenLabs 实现音色模仿。</p>
+        <div class="inline-row" style="margin-top:8px">
+          <input type="text" id="captureVoiceName" placeholder="命名说话人（如：博主原声）" value="当前视频说话人" />
+          <button class="primary-btn small" id="captureSpeakerBtn">采集 8 秒</button>
+        </div>
+        <div class="progress-bar hidden" id="captureProgressBar" style="margin-top:8px">
+          <div class="progress-fill" id="captureProgressFill"></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title"><span>上传指定人物参考音频（5–10 秒干声）</span></div>
+        <div class="field">
+          <label>音色名称</label>
+          <input type="text" id="uploadVoiceName" placeholder="例如：某讲师 / 播客主播" />
+        </div>
+        <div class="field">
+          <label>选择音频文件（.wav / .mp3）</label>
+          <input type="file" id="uploadVoiceFile" accept=".wav,.mp3,audio/*" />
+        </div>
+        <div class="field">
+          <label>参考音频对应的文本（可选，留空自动识别）</label>
+          <input type="text" id="uploadVoiceRefText" placeholder="填写参考音频里说的话可大幅提升克隆相似度" />
+        </div>
+        <button class="sec-btn full" id="uploadVoiceBtn">上传并保存到参考音色库</button>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          <span>已保存的参考音色库</span>
+          <span class="badge subtle" id="clonedCountBadge">0 个</span>
+        </div>
+        <div id="clonedVoiceList" class="voice-list"></div>
+      </section>
+    </main>
+
+    <!-- TAB 3: TRANSCRIPT & SUBTITLES -->
+    <main class="panel" id="tab-transcript">
+      <section class="card">
+        <div class="card-title">
+          <span>网页悬浮字幕设置</span>
+          <div class="inline-gap">
+            <button class="chip-btn" id="exportTxtBtn">导出 TXT</button>
+            <button class="chip-btn" id="clearTranscriptBtn">清空</button>
+          </div>
+        </div>
+        <div class="grid-2 compact-row">
+          <label class="switch-row">
+            <input type="checkbox" id="subEnabledToggle" checked />
+            <span>网页内悬浮显示字幕</span>
+          </label>
+          <label class="switch-row">
+            <input type="checkbox" id="subBilingualToggle" checked />
+            <span>双语对照显示</span>
+          </label>
+        </div>
+        <div class="field">
+          <div class="track-head">
+            <label>字幕字号</label>
+            <span class="pct" id="subFontSizeLabel">18px</span>
+          </div>
+          <input type="range" id="subFontSizeSlider" min="14" max="32" step="1" value="18" />
+        </div>
+      </section>
+
+      <section class="card transcript-card">
+        <div class="card-title"><span>实时双语记录</span></div>
+        <div id="transcriptList" class="transcript-list">
+          <div class="empty-tip">点击右上角「开始同传」后，实时识别与翻译记录将显示在这里。</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- TAB 4: ENGINE & HOTWORDS -->
+    <main class="panel" id="tab-settings">
+      <section class="card">
+        <div class="card-title">
+          <span>0. Google Gemini 4 Live Translate（原生端到端同传）</span>
+          <span class="badge">音色复刻</span>
+        </div>
+        <div class="field">
+          <label>Google AI Studio API Key（支持 Google AI Pro 每月 $10 赠金抵扣）</label>
+          <div class="inline-row">
+            <input type="password" id="geminiApiKeyInput" placeholder="AIzaSy..." />
+            <button type="button" class="sec-btn" id="testGeminiBtn">测试连接</button>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label>Gemini Live 模型</label>
+            <select id="geminiModelSelect">
+              <option value="gemini-4-live-translate">gemini-4-live-translate（最新推荐）</option>
+              <option value="gemini-3.5-live-translate-preview">gemini-3.5-live-translate-preview</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>目标语种原声处理</label>
+            <label class="switch-row" style="margin-top:6px">
+              <input type="checkbox" id="geminiEchoTargetToggle" />
+              <span>视频已是目标语种时仍复述</span>
+            </label>
+          </div>
+        </div>
+        <p class="hint">在 <a href="https://aistudio.google.com/apikey" target="_blank" style="color:#38bdf8">aistudio.google.com/apikey</a> 创建绑定了「我的结算账号」的 Key 填入即可；热词表对 Gemini Live 同样生效。</p>
+      </section>
+
+      <section class="card">
+        <div class="card-title"><span>1. 语音识别引擎 (ASR · 免费三段式模式)</span></div>
+        <div class="field">
+          <label>识别方案</label>
+          <select id="asrProviderSelect">
+            <option value="local-whisper">本地离线 Whisper（0 元免费 · 免 Key）</option>
+            <option value="groq">Groq Whisper-large-v3-turbo（免费额度 · 极速推荐）</option>
+            <option value="openai-compatible">OpenAI 兼容 ASR 接口</option>
+          </select>
+        </div>
+
+        <div id="asrLocalFields">
+          <div class="field">
+            <label>本地模型大小（Intel Mac 推荐 tiny 或 base）</label>
+            <select id="asrLocalModelSelect">
+              <option value="Xenova/whisper-tiny">whisper-tiny（最快 · ~40MB）</option>
+              <option value="Xenova/whisper-base">whisper-base（均衡推荐 · ~75MB）</option>
+              <option value="Xenova/whisper-small">whisper-small（更准 · ~240MB）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>HuggingFace 下载镜像（国内网络建议填 https://hf-mirror.com）</label>
+            <div class="inline-row">
+              <input type="text" id="asrHfMirrorInput" placeholder="留空默认官方源，或填 https://hf-mirror.com" />
+              <button class="sec-btn" id="preloadAsrBtn">预下载</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="asrApiFields" class="hidden">
+          <div class="field">
+            <label>API Base URL</label>
+            <input type="text" id="asrBaseUrlInput" placeholder="https://api.groq.com/openai/v1" />
+          </div>
+          <div class="field">
+            <label>API Key</label>
+            <input type="password" id="asrApiKeyInput" placeholder="gsk_... / sk-..." />
+          </div>
+          <div class="field">
+            <label>模型名称</label>
+            <input type="text" id="asrModelInput" placeholder="whisper-large-v3-turbo" />
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title"><span>2. 实时翻译与专业热词 (MT)</span></div>
+        <div class="field">
+          <label>翻译引擎</label>
+          <select id="transProviderSelect">
+            <option value="free-google">免费免 Key 翻译（0 元开箱即用）</option>
+            <option value="openai-compatible">大模型 API（DeepSeek / Groq / Gemini / Ollama）</option>
+          </select>
+        </div>
+
+        <div id="transApiFields" class="hidden">
+          <div class="field">
+            <label>API Base URL（本地 Ollama 填 http://127.0.0.1:11434/v1）</label>
+            <input type="text" id="transBaseUrlInput" placeholder="https://api.deepseek.com/v1" />
+          </div>
+          <div class="field">
+            <label>API Key（Ollama 可留空）</label>
+            <input type="password" id="transApiKeyInput" placeholder="sk-..." />
+          </div>
+          <div class="field">
+            <label>模型名称</label>
+            <input type="text" id="transModelInput" placeholder="deepseek-chat" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label>专业术语 / 热词表（每行一条，支持 英文=中文）</label>
+          <textarea id="hotwordsInput" rows="3" placeholder="例如：&#10;RLHF=基于人类反馈的强化学习&#10;Kubernetes=K8s"></textarea>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title"><span>3. 音色克隆 / TTS 高级接口配置</span></div>
+        <div class="field">
+          <label>API Key（硅基流动 / ElevenLabs / OpenAI TTS 时填写）</label>
+          <input type="password" id="ttsApiKeyInput" placeholder="Edge-TTS 免费无需填写" />
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label>API Base URL</label>
+            <input type="text" id="ttsBaseUrlInput" placeholder="https://api.siliconflow.cn/v1" />
+          </div>
+          <div class="field">
+            <label>TTS 模型名</label>
+            <input type="text" id="ttsModelInput" placeholder="FunAudioLLM/CosyVoice2-0.5B" />
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label>本地克隆服务地址</label>
+            <input type="text" id="customCloneUrlInput" placeholder="http://127.0.0.1:9880/tts" />
+          </div>
+          <div class="field">
+            <label>本地克隆协议</label>
+            <select id="customCloneModeSelect">
+              <option value="gpt-sovits">GPT-SoVITS v2/v3</option>
+              <option value="cosyvoice">CosyVoice FastAPI</option>
+              <option value="fish-speech">Fish Speech</option>
+            </select>
+          </div>
+        </div>
+        <button class="primary-btn full" id="saveSettingsBtn">保存全部引擎设置</button>
+      </section>
+    </main>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+# Dependencies
+node_modules/
+
+# Local runtime data (contains API keys, downloaded Whisper models, and reference voice recordings!)
+data/
+
+# Logs & OS files
+*.log
+.DS_Store
+.env
+.env.*
